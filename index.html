@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Smart Greenhouse IoT Dashboard</title>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <style>
+    * { box-sizing: border-box; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
+    body { margin: 0; background: #0f172a; color: #f8fafc; min-height: 100vh; }
+    .container { max-width: 1100px; margin: 0 auto; padding: 24px; }
+    .card { background: #1e293b; border: 1px solid #334155; border-radius: 14px; padding: 20px; box-shadow: 0 10px 25px rgba(0,0,0,0.25); }
+    .login-box { max-width: 400px; margin: 80px auto; }
+    h1, h2, h3 { margin-top: 0; }
+    input { width: 100%; padding: 12px; margin: 8px 0 16px; border-radius: 8px; border: 1px solid #475569; background: #0f172a; color: #fff; }
+    button { width: 100%; padding: 12px; border: none; border-radius: 8px; background: #10b981; color: #06281e; font-weight: 700; cursor: pointer; font-size: 15px; }
+    button:hover { background: #34d399; }
+    .btn-logout { width: auto; padding: 8px 16px; background: #ef4444; color: #fff; }
+    .btn-logout:hover { background: #f87171; }
+    .header { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 24px; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 16px; margin-bottom: 24px; }
+    .label { color: #94a3b8; font-size: 13px; text-transform: uppercase; letter-spacing: 0.5px; }
+    .value { font-size: 30px; font-weight: 700; margin: 8px 0 4px; color: #38bdf8; }
+    .sub { font-size: 13px; color: #cbd5e1; }
+    .badge { display: inline-block; padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; margin-top: 6px; }
+    .badge-ok { background: rgba(16, 185, 129, 0.2); color: #34d399; }
+    .badge-warn { background: rgba(245, 158, 11, 0.2); color: #fbbf24; }
+    .badge-danger { background: rgba(239, 68, 68, 0.2); color: #f87171; }
+    .error { color: #f87171; font-size: 14px; margin-top: 10px; min-height: 20px; }
+    .hidden { display: none; }
+    canvas { max-height: 320px; }
+  </style>
+</head>
+<body>
+  <!-- LOGIN VIEW -->
+  <div id="loginView" class="container">
+    <div class="card login-box">
+      <h2>🌱 Smart Greenhouse</h2>
+      <p style="color:#94a3b8;font-size:14px;">Login menggunakan akun Firebase Authentication untuk memantau sensor.</p>
+      <form id="loginForm">
+        <label>Email</label>
+        <input type="email" id="email" placeholder="contoh: iot@test.com" required />
+        <label>Password</label>
+        <input type="password" id="password" placeholder="Masukkan password" required />
+        <button type="submit">Masuk ke Dashboard</button>
+        <div id="loginError" class="error"></div>
+      </form>
+    </div>
+  </div>
+
+  <!-- DASHBOARD VIEW -->
+  <div id="dashboardView" class="container hidden">
+    <div class="header">
+      <div>
+        <h2 style="margin-bottom:4px;">🌱 Monitoring Smart Greenhouse</h2>
+        <span id="userEmail" style="color:#94a3b8;font-size:14px;"></span>
+      </div>
+      <button id="logoutBtn" class="btn-logout">Logout</button>
+    </div>
+
+    <div class="grid">
+      <div class="card">
+        <div class="label">Suhu Udara</div>
+        <div id="tempVal" class="value">-- °C</div>
+        <div class="sub">Sensor DHT22</div>
+      </div>
+      <div class="card">
+        <div class="label">Kelembaban Udara</div>
+        <div id="humVal" class="value">-- %</div>
+        <div class="sub">Sensor DHT22</div>
+      </div>
+      <div class="card">
+        <div class="label">Kelembaban Tanah</div>
+        <div id="soilVal" class="value">-- %</div>
+        <div id="soilStatus" class="badge badge-ok">Menunggu data...</div>
+      </div>
+      <div class="card">
+        <div class="label">Intensitas Cahaya</div>
+        <div id="lightVal" class="value">-- %</div>
+        <div id="lightStatus" class="badge badge-ok">Menunggu data...</div>
+      </div>
+      <div class="card">
+        <div class="label">Status LED / Aktuator</div>
+        <div id="ledVal" class="value" style="font-size:24px;">--</div>
+        <div id="lastUpdate" class="sub">Update terakhir: -</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>Grafik Real-Time Suhu & Kelembaban</h3>
+      <canvas id="sensorChart"></canvas>
+    </div>
+  </div>
+
+  <script>
+    const firebaseConfig = {
+      apiKey: "AIzaSyC4NmSVHyIsIhZs57HM4cjIg3OCIljAl1c",
+      authDomain: "smart-greenhouse-iot-675ed.firebaseapp.com",
+      databaseURL: "https://smart-greenhouse-iot-675ed-default-rtdb.asia-southeast1.firebasedatabase.app/",
+      projectId: "smart-greenhouse-iot-675ed",
+      storageBucket: "smart-greenhouse-iot-675ed.firebasestorage.app",
+      messagingSenderId: "372515058456",
+      appId: "1:372515058456:web:e142cc5f423915a38ae46d"
+    };
+
+    firebase.initializeApp(firebaseConfig);
+    const auth = firebase.auth();
+    const db = firebase.database();
+
+    const loginView = document.getElementById('loginView');
+    const dashboardView = document.getElementById('dashboardView');
+    const loginForm = document.getElementById('loginForm');
+    const loginError = document.getElementById('loginError');
+    const logoutBtn = document.getElementById('logoutBtn');
+
+    // Setup Chart.js
+    const ctx = document.getElementById('sensorChart').getContext('2d');
+    const sensorChart = new Chart(ctx, {
+      type: 'line',
+      data: {
+        labels: [],
+        datasets: [
+          {
+            label: 'Suhu (°C)',
+            data: [],
+            borderColor: '#f97316',
+            backgroundColor: 'rgba(249, 115, 22, 0.15)',
+            tension: 0.3
+          },
+          {
+            label: 'Kelembaban Udara (%)',
+            data: [],
+            borderColor: '#38bdf8',
+            backgroundColor: 'rgba(56, 189, 248, 0.15)',
+            tension: 0.3
+          },
+          {
+            label: 'Kelembaban Tanah (%)',
+            data: [],
+            borderColor: '#10b981',
+            backgroundColor: 'rgba(16, 185, 129, 0.15)',
+            tension: 0.3
+          }
+        ]
+      },
+      options: {
+        responsive: true,
+        scales: {
+          x: { ticks: { color: '#94a3b8' }, grid: { color: '#334155' } },
+          y: { ticks: { color: '#94a3b8' }, grid: { color: '#334155' }, beginAtZero: true, max: 100 }
+        },
+        plugins: { legend: { labels: { color: '#f8fafc' } } }
+      }
+    });
+
+    let sensorRef = null;
+
+    loginForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      loginError.textContent = '';
+      const email = document.getElementById('email').value.trim();
+      const password = document.getElementById('password').value;
+      try {
+        await auth.signInWithEmailAndPassword(email, password);
+      } catch (err) {
+        loginError.textContent = 'Login gagal: ' + err.message;
+      }
+    });
+
+    logoutBtn.addEventListener('click', () => {
+      if (sensorRef) sensorRef.off();
+      auth.signOut();
+    });
+
+    auth.onAuthStateChanged((user) => {
+      if (user) {
+        loginView.classList.add('hidden');
+        dashboardView.classList.remove('hidden');
+        document.getElementById('userEmail').textContent = 'Login sebagai: ' + user.email;
+        listenSensorData();
+      } else {
+        dashboardView.classList.add('hidden');
+        loginView.classList.remove('hidden');
+      }
+    });
+
+    function listenSensorData() {
+      sensorRef = db.ref('/greenhouse/sensors');
+      sensorRef.on('value', (snapshot) => {
+        const data = snapshot.val();
+        if (!data) return;
+
+        const temp = Number(data.temperature ?? 0).toFixed(1);
+        const hum = Number(data.humidity ?? 0).toFixed(1);
+        const soil = Number(data.soil_moisture ?? 0);
+        const light = Number(data.light_level ?? 0);
+        const ledOn = Boolean(data.led_status);
+
+        document.getElementById('tempVal').textContent = `${temp} °C`;
+        document.getElementById('humVal').textContent = `${hum} %`;
+        document.getElementById('soilVal').textContent = `${soil} %`;
+        document.getElementById('lightVal').textContent = `${light} %`;
+
+        const soilBadge = document.getElementById('soilStatus');
+        if (soil < 30) {
+          soilBadge.textContent = 'Tanah Kering (Perlu Siram)';
+          soilBadge.className = 'badge badge-danger';
+        } else if (soil <= 70) {
+          soilBadge.textContent = 'Tanah Lembab (Normal)';
+          soilBadge.className = 'badge badge-ok';
+        } else {
+          soilBadge.textContent = 'Tanah Sangat Basah';
+          soilBadge.className = 'badge badge-warn';
+        }
+
+        const lightBadge = document.getElementById('lightStatus');
+        if (light < 30) {
+          lightBadge.textContent = 'Cahaya Redup / Gelap';
+          lightBadge.className = 'badge badge-warn';
+        } else {
+          lightBadge.textContent = 'Cahaya Cukup / Terang';
+          lightBadge.className = 'badge badge-ok';
+        }
+
+        document.getElementById('ledVal').textContent = ledOn ? '🟡 MENYALA (ON)' : '⚫ MATI (OFF)';
+        const nowStr = new Date().toLocaleTimeString('id-ID');
+        document.getElementById('lastUpdate').textContent = 'Update terakhir: ' + nowStr;
+
+        // Update Chart (maks 15 titik terbaru)
+        if (sensorChart.data.labels.length >= 15) {
+          sensorChart.data.labels.shift();
+          sensorChart.data.datasets.forEach(ds => ds.data.shift());
+        }
+        sensorChart.data.labels.push(nowStr);
+        sensorChart.data.datasets[0].data.push(Number(temp));
+        sensorChart.data.datasets[1].data.push(Number(hum));
+        sensorChart.data.datasets[2].data.push(soil);
+        sensorChart.update();
+      });
+    }
+  </script>
+</body>
+</html>
